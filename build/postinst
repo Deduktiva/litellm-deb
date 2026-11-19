@@ -11,6 +11,7 @@ fi
 chown -R litellm:litellm /opt/litellm
 
 if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
     deb-systemd-helper enable litellm.service
     deb-systemd-invoke restart litellm.service
 fi
