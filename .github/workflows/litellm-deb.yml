@@ -150,6 +150,7 @@ jobs:
                    ./opt/litellm/venv/bin/litellm \
                    ./opt/litellm/venv/lib/python3.13/site-packages/litellm/__init__.py \
                    ./opt/litellm/venv/lib/python3.13/site-packages/prisma/client.py \
+                   ./opt/litellm/prisma/binaries/node_modules/.bin/prisma \
                    ./opt/litellm/prisma/binaries/node_modules/prisma/build/index.js; do
             # herestring, not a pipe: with pipefail, grep -q closing the
             # pipe early SIGPIPEs the echo of the (large) listing.

@@ -36,6 +36,12 @@ arm64, and publishes them weekly as GitHub Releases and a signed apt repository 
   binary dir as an absolute path, so it must be generated with
   `PRISMA_BINARY_CACHE_DIR` at the final install location — never run
   `prisma generate` with a different value and then build the deb.
+  The unit must also set `PRISMA_CLI_PATH` to the shipped
+  `node_modules/.bin/prisma` shim: `litellm_proxy_extras` in offline mode
+  looks at `$PRISMA_CLI_PATH`, then a hardcoded `/app/.cache/...` (their
+  Docker layout), then bare `prisma` on `PATH` (systemd's default PATH does
+  not include the venv) — without it the startup migration diff warns and
+  fails.
 - The manylinux tag list in `download-wheels.sh` is deliberate and capped at
   `manylinux_2_41` (trixie's glibc 2.41): pip's `--platform` does not expand
   tags downward, and a dep tagged above 2_41 must fail the build instead of
