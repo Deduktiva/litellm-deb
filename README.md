@@ -106,7 +106,11 @@ GitHub Actions (weekly 18:42 Europe/Vienna + manual dispatch)
      assemble the .deb (dpkg-deb)
   5. verify: metadata, key paths, no pip/pipx in the deb, and an
      end-to-end dpkg -i + litellm --version + Prisma round-trip against a
-     real PostgreSQL in a fresh trixie container
+     real PostgreSQL in a fresh trixie container; then the install test
+     (`test/install/run.sh`): `apt install` of the deb into a trixie
+     container booted with systemd, the real `litellm.service` against
+     PostgreSQL, readiness with `db: connected`, `/key/generate` written to
+     and read back from the DB, purge. Pull requests run steps 1-5 only.
   6. GitHub release v<version> with both .debs
   7. rebuild dists/ + pool/ from the release, sign with the repo key,
      deploy to GitHub Pages
@@ -145,6 +149,8 @@ build/make-venv.sh 1.109.1 build/wheels-amd64 build/venv-amd64
 build/generate-prisma.sh build/venv-amd64
 build/build-deb.sh 1.109.1 amd64 build/venv-amd64 dist
 dpkg -i dist/litellm_1.109.1-1_amd64.deb && litellm --version && dpkg -V litellm
+# full install + service + PostgreSQL test (docker, same arch as the deb):
+test/install/run.sh dist/litellm_1.109.1-1_amd64.deb
 
 # build the apt repo from an existing release:
 build/build-apt-repo.sh 1.109.1 /path/to/release-assets
