@@ -61,4 +61,48 @@ for target, path in c.BINARY_PATHS.query_engine.items():
 print(f"prisma client baked: {len(c.BINARY_PATHS.query_engine)} engine target(s)")
 PY
 
+# litellm imports prisma lazily (inside functions), so a prisma version that
+# lacks a module litellm uses only fails at runtime, on the first DB connect.
+# Resolve every `from prisma... import name` in litellm's sources against the
+# generated client now, so a mismatch (see constraints.txt) fails the build.
+"$VENV/bin/python" - <<'PY'
+import ast, importlib
+from pathlib import Path
+import litellm
+root = Path(litellm.__file__).parent
+checked, bad = 0, []
+for f in sorted(root.rglob("*.py")):
+    try:
+        tree = ast.parse(f.read_text(encoding="utf-8"), str(f))
+    except SyntaxError:
+        continue
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module \
+                and (node.module == "prisma" or node.module.startswith("prisma.")):
+            pairs = [(node.module, a.name) for a in node.names]
+        elif isinstance(node, ast.Import):
+            pairs = [(a.name, None) for a in node.names
+                     if a.name == "prisma" or a.name.startswith("prisma.")]
+        else:
+            continue
+        for mod, name in pairs:
+            checked += 1
+            where = f"{f.relative_to(root.parent)}:{node.lineno}"
+            try:
+                m = importlib.import_module(mod)
+            except ImportError as e:
+                bad.append(f"{where}: import {mod}: {e}")
+                continue
+            if name and name != "*" and not hasattr(m, name):
+                try:
+                    importlib.import_module(f"{mod}.{name}")
+                except ImportError:
+                    bad.append(f"{where}: {mod} has no {name}")
+if bad:
+    import prisma
+    raise SystemExit(f"litellm needs prisma APIs missing from prisma {prisma.__version__}:\n  "
+                     + "\n  ".join(bad))
+print(f"litellm prisma imports ok: {checked} checked")
+PY
+
 echo "prisma client ready: $VENV, binaries in $PRISMA_BINARY_CACHE_DIR"

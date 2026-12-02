@@ -116,7 +116,7 @@ GitHub Actions (weekly 18:42 Europe/Vienna + manual dispatch)
 
 | file | role |
 |---|---|
-| `download-wheels.sh` | `pip download` of the full closure for one arch (offline afterwards) |
+| `download-wheels.sh` | `pip download` of the full closure for one arch (offline afterwards); pins prisma to upstream's `proxy-dev` dependency group (written to `<wheels-dir>/constraints.txt`) |
 | `make-venv.sh` | venv creation + offline `pip install --no-index` + entry-point smoke test |
 | `generate-prisma.sh` | `prisma generate`: bakes the generated Prisma client into the venv and the query-engine + Node CLI binaries into `/opt/litellm/prisma/binaries` (needs nodejs+npm, network) |
 | `build-deb.sh` | assembles the .deb from the venv (layout, control, conffiles) |

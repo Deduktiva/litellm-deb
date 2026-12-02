@@ -14,6 +14,9 @@ WHEELS=$2
 VENV=$3
 
 [ -d "$WHEELS" ] || { echo "wheels dir not found: $WHEELS" >&2; exit 1; }
+# Written by download-wheels.sh from upstream's pinned dependency group; the
+# install must honour the same pins the download resolved against.
+[ -f "$WHEELS/constraints.txt" ] || { echo "constraints.txt missing in $WHEELS (run download-wheels.sh)" >&2; exit 1; }
 
 # The venv must be created with the target's interpreter (trixie's python3,
 # 3.13). In CI/dev container that is the system python3; override with
@@ -30,6 +33,7 @@ rm -rf "$VENV"
 # The venv's own pip performs this offline install only; it is uninstalled
 # again below so the deb ships no package manager.
 "$VENV/bin/pip" install --no-index --find-links "$WHEELS" \
+    --constraint "$WHEELS/constraints.txt" \
     "litellm[proxy,extra_proxy,saml,healthcheck]==${VERSION}"
 
 # Smoke test: the entry point must run against this venv.

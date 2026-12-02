@@ -42,6 +42,15 @@ arm64, and publishes them weekly as GitHub Releases and a signed apt repository 
   Docker layout), then bare `prisma` on `PATH` (systemd's default PATH does
   not include the venv) — without it the startup migration diff warns and
   fails.
+- prisma is pinned from upstream, not hardcoded: `download-wheels.sh` reads
+  `[dependency-groups].proxy-dev` from the pyproject.toml in the litellm sdist
+  of the same version on PyPI (sha256-checked) and writes the pins named in
+  `UPSTREAM_PINS` (default `prisma`; `*` = whole group) to
+  `<wheels-dir>/constraints.txt`, which `make-venv.sh` requires. litellm's
+  metadata allows `prisma<1.0`, but its code imports `prisma.builder`, which
+  only prisma <= 0.12 generates. `generate-prisma.sh` resolves every `prisma`
+  import in litellm's sources and fails the build on a mismatch; don't drop
+  that check.
 - The manylinux tag list in `download-wheels.sh` is deliberate and capped at
   `manylinux_2_41` (trixie's glibc 2.41): pip's `--platform` does not expand
   tags downward, and a dep tagged above 2_41 must fail the build instead of
