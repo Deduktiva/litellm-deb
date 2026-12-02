@@ -46,7 +46,7 @@ trap cleanup EXIT
 # the host's cgroup v2 hierarchy, tmpfs /run.
 docker run -d --name "$name" --platform "$platform" \
     --privileged --cgroupns=private \
-    --tmpfs /run --tmpfs /run/lock --tmpfs /tmp:exec \
+    --tmpfs /run --tmpfs /run/lock \
     "$image" >/dev/null
 
 # wait for boot; "degraded" is fine (some units don't apply in a container)
@@ -61,7 +61,10 @@ case "$state" in
     *) echo "systemd did not finish booting (state: ${state:-none})" >&2; exit 1 ;;
 esac
 
-docker cp "$DEB" "$name:/tmp/$(basename "$DEB")"
-docker cp "$TESTS/smoke/init.sql" "$name:/tmp/init.sql"
-docker cp "$HERE/inside.sh" "$name:/tmp/inside.sh"
-docker exec "$name" bash /tmp/inside.sh "/tmp/$(basename "$DEB")"
+# not /tmp: systemd mounts a tmpfs there at boot, hiding what docker cp
+# writes to the container's root filesystem
+docker exec "$name" mkdir -p /srv/install-test
+docker cp "$DEB" "$name:/srv/install-test/$(basename "$DEB")"
+docker cp "$TESTS/smoke/init.sql" "$name:/srv/install-test/init.sql"
+docker cp "$HERE/inside.sh" "$name:/srv/install-test/inside.sh"
+docker exec "$name" bash /srv/install-test/inside.sh "/srv/install-test/$(basename "$DEB")"

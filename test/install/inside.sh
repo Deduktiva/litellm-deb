@@ -50,7 +50,7 @@ assert_no_restarts
 echo "== PostgreSQL"
 for _ in $(seq 60); do pg_isready -q -h 127.0.0.1 && break; sleep 1; done
 pg_isready -h 127.0.0.1
-su -s /bin/sh postgres -c "psql -v ON_ERROR_STOP=1 -f /tmp/init.sql"
+su -s /bin/sh postgres -c "psql -v ON_ERROR_STOP=1 -f /srv/install-test/init.sql"
 
 echo "== configure DB + master key the way an admin would, restart the unit"
 cat >> /etc/litellm/litellm.env <<ENV
