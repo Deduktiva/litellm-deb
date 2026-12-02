@@ -9,4 +9,11 @@ if [ "$1" = "remove" ]; then
     userdel litellm || true
 fi
 
+# The generated master key is not a conffile (postinst creates it), so dpkg
+# does not purge it.
+if [ "$1" = "purge" ]; then
+    rm -f /etc/litellm/master-key.env /etc/litellm/master-key.env.tmp
+    rmdir --ignore-fail-on-non-empty /etc/litellm 2>/dev/null || true
+fi
+
 exit 0

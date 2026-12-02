@@ -5,15 +5,19 @@ on:
     - cron: "42 18 * * 3"
       timezone: Europe/Vienna
   workflow_dispatch:
+  # PRs build both debs and run the install test, but never release or
+  # publish (release/apt-repo are gated on check.outputs.publish).
+  pull_request:
 
+# Write access only where needed (release, apt-repo); PR runs stay read-only.
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
+# Scheduled/dispatched runs serialise on the apt repo; PR runs get their own
+# group and supersede older runs of the same PR.
 concurrency:
-  group: apt-repo
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'apt-repo' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Resolve the version once and decide whether there is anything to build.
@@ -22,6 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       built: ${{ steps.result.outputs.built }}
+      publish: ${{ steps.result.outputs.publish }}
       version: ${{ steps.resolve.outputs.version }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -57,7 +62,10 @@ jobs:
       - name: Skip if this version is already released
         id: skip
         run: |
-          if gh release view "v$VERSION" --json tagName >/dev/null 2>&1; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "pull request: always build and test, never publish"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          elif gh release view "v$VERSION" --json tagName >/dev/null 2>&1; then
             echo "no new litellm, skipping"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
@@ -66,7 +74,9 @@ jobs:
 
       - name: Result
         id: result
-        run: echo "built=${{ steps.skip.outputs.skip == 'false' }}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "built=${{ steps.skip.outputs.skip == 'false' }}" >> "$GITHUB_OUTPUT"
+          echo "publish=${{ steps.skip.outputs.skip == 'false' && github.event_name != 'pull_request' }}" >> "$GITHUB_OUTPUT"
 
   # One job per architecture, each on a native runner. The venv must be
   # built by the target architecture's python3, and an arm64 container
@@ -209,6 +219,15 @@ jobs:
               echo "smoke test ok ($ARCH)"
             '
 
+      # The real thing: apt-install the deb into a Debian 13 container booted
+      # with systemd, let postinst start litellm.service, then point it at a
+      # local PostgreSQL and require readiness with db "connected" plus a key
+      # written to and read back from the DB. Fails on missing runtime deps,
+      # a prisma client/CLI litellm cannot use, unit mistakes and crash loops.
+      - name: Install test (apt install + systemd service + PostgreSQL)
+        timeout-minutes: 30
+        run: test/install/run.sh "dist/litellm_${VERSION}-1_${ARCH}.deb"
+
       # One artifact per matrix leg: v4+ artifacts are immutable, so two
       # parallel uploads with the same name race and only one leg's deb
       # survives — a release must carry both architectures. The release
@@ -223,8 +242,10 @@ jobs:
 
   release:
     needs: [check, build]
-    if: needs.check.outputs.built == 'true'
+    if: needs.check.outputs.publish == 'true'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.check.outputs.version }}
@@ -254,7 +275,11 @@ jobs:
   # the release assets.
   apt-repo:
     needs: [check, release]
-    if: needs.check.outputs.built == 'true'
+    if: needs.check.outputs.publish == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     uses: ./.github/workflows/publish-apt-repo.yml
     secrets: inherit
     with:
