@@ -16,8 +16,11 @@ wait_for() {
             echo "$path: $body"
             return 0
         fi
-        if systemctl is-failed --quiet litellm.service; then
-            echo "litellm.service failed while waiting for $path" >&2
+        # Restart=on-failure keeps a crash-looping unit "active", so look
+        # at the restart counter too
+        if systemctl is-failed --quiet litellm.service \
+            || [ "$(systemctl show -P NRestarts litellm.service)" != 0 ]; then
+            echo "litellm.service failed/restarted while waiting for $path" >&2
             return 1
         fi
         sleep 1
@@ -40,6 +43,10 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$DEB"
 dpkg -V litellm
 litellm --version
 systemctl is-enabled litellm.service
+
+echo "== generated master key"
+test "$(stat -c '%a %U' /etc/litellm/master-key.env)" = "600 root"
+grep -qE '^LITELLM_MASTER_KEY=sk-[0-9a-f]{64}$' /etc/litellm/master-key.env
 
 echo "== started by postinst, default config (no DB)"
 systemctl is-active litellm.service
@@ -91,6 +98,8 @@ DEBIAN_FRONTEND=noninteractive apt-get purge -y litellm
 if systemctl is-active --quiet litellm.service; then
     echo "litellm.service still active after purge" >&2; exit 1
 fi
-[ ! -e /opt/litellm ] || { echo "/opt/litellm left behind after purge" >&2; ls -la /opt/litellm; exit 1; }
+for d in /opt/litellm /etc/litellm; do
+    [ ! -e "$d" ] || { echo "$d left behind after purge" >&2; ls -la "$d"; exit 1; }
+done
 
 echo "install test ok ($(dpkg --print-architecture))"

@@ -56,6 +56,11 @@ arm64, and publishes them weekly as GitHub Releases and a signed apt repository 
   tags downward, and a dep tagged above 2_41 must fail the build instead of
   shipping an unusable wheel. The venv is not forward-compatible with a
   Debian that ships python 3.14+ — rebuild then.
+- litellm (>= 1.112) refuses to start without a master key. postinst generates
+  one once into `/etc/litellm/master-key.env` (0600 root, not a conffile,
+  removed in postrm purge); the unit reads it before `litellm.env`, so an
+  admin's `LITELLM_MASTER_KEY` there wins. Never edit `litellm.env` (a
+  conffile) from maintainer scripts.
 - Install test: `test/install/run.sh <deb>` (CI runs it after the smoke
   test, both arches) boots a `debian:trixie` container with systemd as PID 1
   (`--privileged --cgroupns=private`), `apt-get install`s the deb, waits for
