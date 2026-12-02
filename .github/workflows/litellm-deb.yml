@@ -197,8 +197,9 @@ jobs:
                 | base64 -d > /tmp/init.sql
               su -s /bin/sh postgres -c "psql -f /tmp/init.sql"
               # The packaged Prisma client must talk to a real database without
-              # any network access: engine binary + generated client are baked.
-              echo aW1wb3J0IGFzeW5jaW8sIG9zCmZyb20gcHJpc21hIGltcG9ydCBQcmlzbWEKYXN5bmMgZGVmIG1haW4oKToKICAgIHAgPSBQcmlzbWEoKQogICAgYXdhaXQgcC5jb25uZWN0KCkKICAgIHJvd3MgPSBhd2FpdCBwLnF1ZXJ5X3JhdygnU0VMRUNUIDEgQVMgb2snKQogICAgYXNzZXJ0IHJvd3NbMF1bJ29rJ10gPT0gMSwgcm93cwogICAgYXdhaXQgcC5kaXNjb25uZWN0KCkKYXN5bmNpby5ydW4obWFpbigpKQo= \
+              # any network access, through the query-engine wrapper litellm
+              # installs on connect (catches a prisma version litellm cannot use).
+              echo aW1wb3J0IGFzeW5jaW8KZnJvbSBwcmlzbWEgaW1wb3J0IFByaXNtYQpmcm9tIGxpdGVsbG0ucHJveHkuZGIucHJpc21hX2VuZ2luZSBpbXBvcnQgaW5pdGlhbGl6ZV9xdWVyeV9lbmdpbmUKYXN5bmMgZGVmIG1haW4oKToKICAgIHAgPSBQcmlzbWEoKQogICAgIyB0aGUgcXVlcnktZW5naW5lIHdyYXBwZXIgbGl0ZWxsbSBpbnN0YWxscyBvbiBldmVyeSBEQiBjb25uZWN0CiAgICBpbml0aWFsaXplX3F1ZXJ5X2VuZ2luZShwKQogICAgYXdhaXQgcC5jb25uZWN0KCkKICAgIHJvd3MgPSBhd2FpdCBwLnF1ZXJ5X3JhdygnU0VMRUNUIDEgQVMgb2snKQogICAgYXNzZXJ0IHJvd3NbMF1bJ29rJ10gPT0gMSwgcm93cwogICAgYXdhaXQgcC5kaXNjb25uZWN0KCkKYXN5bmNpby5ydW4obWFpbigpKQo= \
                 | base64 -d > /tmp/prisma-check.py
               DATABASE_URL="postgresql://litellm:litellm@127.0.0.1:5432/litellm" \
               /opt/litellm/venv/bin/python /tmp/prisma-check.py
