@@ -44,11 +44,15 @@ dpkg -V litellm
 litellm --version
 systemctl is-enabled litellm.service
 
-echo "== generated master key"
-test "$(stat -c '%a %U' /etc/litellm/master-key.env)" = "600 root"
-grep -qE '^LITELLM_MASTER_KEY=sk-[0-9a-f]{64}$' /etc/litellm/master-key.env
+echo "== fresh install, no master key: enabled but not started"
+if systemctl is-active --quiet litellm.service; then
+    echo "postinst started litellm.service without a master key" >&2; exit 1
+fi
+assert_no_restarts
 
-echo "== started by postinst, default config (no DB)"
+echo "== set master key, reinstall: postinst starts the unit (default config, no DB)"
+echo "LITELLM_MASTER_KEY=$MASTER_KEY" >> /etc/litellm/litellm.env
+DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall "$DEB"
 systemctl is-active litellm.service
 wait_for /health/liveliness . 180
 wait_for /health/readiness '"db": ?"Not connected"' 60
@@ -59,11 +63,8 @@ for _ in $(seq 60); do pg_isready -q -h 127.0.0.1 && break; sleep 1; done
 pg_isready -h 127.0.0.1
 su -s /bin/sh postgres -c "psql -v ON_ERROR_STOP=1 -f /srv/install-test/init.sql"
 
-echo "== configure DB + master key the way an admin would, restart the unit"
-cat >> /etc/litellm/litellm.env <<ENV
-DATABASE_URL=postgresql://litellm:litellm@127.0.0.1:5432/litellm
-LITELLM_MASTER_KEY=$MASTER_KEY
-ENV
+echo "== configure the DB the way an admin would, restart the unit"
+echo "DATABASE_URL=postgresql://litellm:litellm@127.0.0.1:5432/litellm" >> /etc/litellm/litellm.env
 systemctl restart litellm.service
 # startup runs the prisma migrations against the empty DB: give it time
 wait_for /health/readiness '"db": ?"connected"' 600
