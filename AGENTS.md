@@ -56,6 +56,22 @@ arm64, and publishes them weekly as GitHub Releases and a signed apt repository 
   tags downward, and a dep tagged above 2_41 must fail the build instead of
   shipping an unusable wheel. The venv is not forward-compatible with a
   Debian that ships python 3.14+ — rebuild then.
+- litellm (>= 1.112) refuses to start without a master key. postinst always
+  enables the unit but only (re)starts it when `LITELLM_MASTER_KEY` is set in
+  `litellm.env`, `general_settings.master_key` in `config.yaml`, or a drop-in
+  `Environment=`; otherwise it prints how to set one. No key is generated.
+  Never edit `litellm.env` (a conffile) from maintainer scripts.
+- Install test: `test/install/run.sh <deb>` (CI runs it after the smoke
+  test, both arches) boots a `debian:trixie` container with systemd as PID 1
+  (`--privileged --cgroupns=private`), `apt-get install`s the deb, checks the
+  unit is not started without a key, adds `LITELLM_MASTER_KEY`, reinstalls
+  (postinst must start it), then adds `DATABASE_URL`, restarts, and requires
+  `/health/readiness` `db: connected`, a `/key/generate` row in Postgres,
+  `NRestarts=0`, no import errors in the journal, and a clean purge. Keep it
+  driving the real unit; don't replace it with a hand-run `ExecStart`.
+- The workflow also runs on `pull_request` (build + tests only): `release`
+  and `apt-repo` are gated on `check.outputs.publish`, which is false for
+  PRs. `workflow_dispatch` still publishes.
 - Repo: `APT_GPG_PRIVATE_KEY=... build/build-apt-repo.sh site <version> dist/*.deb`
   (needs `dpkg-scanpackages`, `apt-ftparchive`, `gpg`). The key is mandatory: the script
   hard-fails without `APT_GPG_PRIVATE_KEY` (ASCII-armored secret key; optional

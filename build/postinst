@@ -10,10 +10,31 @@ fi
 
 chown -R litellm:litellm /opt/litellm
 
+# litellm (>= 1.112) refuses to start without a master key
+# (UnsafeMasterKeyError) and would crash-loop under Restart=on-failure. Enable
+# the unit always, but only (re)start it once a key is configured: in
+# litellm.env, as general_settings.master_key in config.yaml, or via a
+# drop-in's Environment=.
+master_key_configured() {
+    grep -Eq '^[[:space:]]*(export[[:space:]]+)?LITELLM_MASTER_KEY=[^[:space:]]' \
+        /etc/litellm/litellm.env 2>/dev/null && return 0
+    grep -Eq '^[[:space:]]+master_key:[[:space:]]*[^[:space:]#]' \
+        /etc/litellm/config.yaml 2>/dev/null && return 0
+    systemctl show -P Environment litellm.service 2>/dev/null \
+        | grep -q 'LITELLM_MASTER_KEY=' && return 0
+    return 1
+}
+
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     deb-systemd-helper enable litellm.service
-    deb-systemd-invoke restart litellm.service
+    if master_key_configured; then
+        deb-systemd-invoke restart litellm.service
+    else
+        echo "litellm: not starting litellm.service: no master key configured." >&2
+        echo "litellm: set LITELLM_MASTER_KEY=sk-... in /etc/litellm/litellm.env," >&2
+        echo "litellm: then: systemctl restart litellm" >&2
+    fi
 fi
 
 exit 0
