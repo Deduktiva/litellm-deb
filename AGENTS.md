@@ -10,7 +10,10 @@ arm64, and publishes them weekly as GitHub Releases and a signed apt repository 
 
 - Syntax: `bash -n build/*.sh` and `sh -n build/postinst build/prerm build/postrm`.
 - One deb: `build/download-wheels.sh <version> <arch> build/wheels-<arch>` (needs
-  `python3-pip`), then `build/make-venv.sh <version> <wheels-dir> <venv-dir>`
+  `python3-pip` on Python 3.13 — pip evaluates dependency markers such as
+  `python_full_version >= "3.13"` against the interpreter running it, not
+  `--python-version`, so the script refuses any other version; CI runs it
+  in a `debian:trixie` container), then `build/make-venv.sh <version> <wheels-dir> <venv-dir>`
   (needs Debian 13's `python3-venv` — the interpreter must be the target's
   3.13), then `build/generate-prisma.sh <venv-dir>` (needs `nodejs`+`npm` and
   network; bakes the generated Prisma client into the venv and the query

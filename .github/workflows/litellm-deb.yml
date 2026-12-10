@@ -83,8 +83,8 @@ jobs:
   # cannot exec on an amd64 runner: GitHub-hosted runners have no
   # qemu/binfmt (the old "qemu preinstalled" comment was wrong, the
   # failure mode is "exec format error"). The wheel closure is
-  # architecture-specific but downloaded cross-platform by the native
-  # runner's pip (--platform), so nothing has to cross-build.
+  # architecture-specific; it is downloaded by Debian 13's pip in a
+  # debian:trixie container on the same native runner.
   build:
     needs: check
     if: needs.check.outputs.built == 'true'
@@ -106,13 +106,27 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y dpkg-dev python3-pip
+        run: sudo apt-get update && sudo apt-get install -y dpkg-dev
 
-      # Full dependency closure for this architecture, downloaded
-      # cross-platform by the native runner pip. This is the only step
-      # that needs PyPI.
-      - name: Download wheel closure
-        run: build/download-wheels.sh "$VERSION" "$ARCH" "build/wheels-$ARCH"
+      # Full dependency closure for this architecture. pip evaluates
+      # environment markers against the interpreter it runs on, not
+      # --python-version, so this must run on trixie's python3.13: the
+      # runner's 3.12 dropped litellm's python>=3.13-only deps
+      # (audioop-lts) and broke the offline venv install.
+      - name: Download wheel closure in Debian 13 container
+        run: |
+          set -euo pipefail
+          [ "$ARCH" = arm64 ] && platform=linux/arm64 || platform=linux/amd64
+          docker run --rm --platform "$platform" \
+            -v "$PWD/build:/w" \
+            -e VERSION="$VERSION" -e ARCH="$ARCH" -e HOST_IDS="$(id -u):$(id -g)" \
+            debian:trixie bash -c '
+              set -euo pipefail
+              apt-get update
+              apt-get install -y --no-install-recommends python3 python3-pip ca-certificates
+              /w/download-wheels.sh "$VERSION" "$ARCH" "/w/wheels-${ARCH}"
+              chown -R "$HOST_IDS" "/w/wheels-${ARCH}"
+            '
 
       # The venv must be built by Debian 13's python3.13, so the deb is
       # assembled inside a debian:trixie container on this (matching)

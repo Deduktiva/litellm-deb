@@ -20,9 +20,20 @@ case $ARCH in
     *) echo "arch must be amd64 or arm64" >&2; exit 2 ;;
 esac
 # Cross-platform pip download. PYTHON selects the interpreter running pip
-# (default: the system python3, which has pip on the CI runner and in the
-# dev container); its version does not matter, only --python-version does.
+# (default: the system python3 -- in CI that is a debian:trixie container,
+# in the dev container Debian 13's). --platform/--python-version only
+# steer wheel tag and Requires-Python checks: pip evaluates environment
+# markers (python_full_version >= "3.13" and friends) against the
+# interpreter it runs on. Running it on another minor version silently
+# drops or adds marker-gated deps (litellm 1.113 added
+# audioop-lts; python_full_version >= "3.13"), so require the target's.
 PYTHON=${PYTHON:-python3}
+TARGET_PY=3.13
+pyver=$("$PYTHON" -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+if [ "$pyver" != "$TARGET_PY" ]; then
+    echo "$PYTHON is $pyver, need $TARGET_PY (pip evaluates dependency markers against the running interpreter)" >&2
+    exit 1
+fi
 mkdir -p "$DEST"
 
 # pip's --platform matches the exact PEP 600 tag and does NOT expand
@@ -110,7 +121,7 @@ cat "$CONSTRAINTS"
     --constraint "$CONSTRAINTS" \
     --dest "$DEST" \
     --only-binary=:all: \
-    --python-version 313 \
+    --python-version "${TARGET_PY/./}" \
     "${ARGS[@]}"
 
 echo "downloaded $(ls "$DEST"/*.whl | wc -l) wheels to $DEST"
