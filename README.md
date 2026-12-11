@@ -97,7 +97,9 @@ GitHub Actions (weekly 18:42 Europe/Vienna + manual dispatch)
      x86_64 and aarch64; else abort with a clear message)
   2. skip if that version is already released
   3. download the full litellm[proxy] wheel closure per architecture —
-     cross-platform pip download, the only PyPI access in the pipeline
+     pip download (--platform) by trixie's python3.13 in a debian:trixie
+     container: pip evaluates dependency markers against the interpreter
+     it runs on, so it must be the target's 3.13
   4. in a debian:trixie container (arm64 under qemu):
      create the venv with python3.13, install the closure offline
      (--no-index --find-links), smoke-test the entry point, strip pip,
