@@ -21,6 +21,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # without it a proxy with DATABASE_URL set dies at startup.
 "$VENV/bin/python" -c 'import prisma.client' 2>/dev/null \
     || { echo "prisma client not generated in $VENV (run build/generate-prisma.sh first)" >&2; exit 1; }
+# The Admin UI must be present and pre-restructured (build/install-ui.sh):
+# the PyPI wheels of >= 1.114 ship none, and /opt is read-only at runtime.
+UI=$("$VENV/bin/python" -c 'import litellm, os; print(os.path.join(os.path.dirname(litellm.__file__), "proxy", "_experimental", "out"))')
+[ -f "$UI/index.html" ] && [ -d "$UI/_next" ] && [ -f "$UI/.litellm_ui_ready" ] \
+    || { echo "Admin UI missing or not prepared in $UI (run build/install-ui.sh first)" >&2; exit 1; }
 mkdir -p "$OUT_DIR"
 OUT_DIR=$(cd "$OUT_DIR" && pwd)
 
@@ -60,6 +65,16 @@ cp -a "$PRISMA_BINARY_CACHE_DIR" "$ROOT/opt/litellm/prisma/binaries"
 install -m 0644 "$HERE/litellm.service" "$ROOT/lib/systemd/system/litellm.service"
 install -m 0644 "$HERE/config.yaml" "$ROOT/etc/litellm/config.yaml"
 install -m 0644 "$HERE/litellm.env" "$ROOT/etc/litellm/litellm.env"
+
+# Ship bytecode: /opt is read-only to the service, so without it every start
+# recompiles litellm in memory (~10 s more on a 4-core box). checked-hash pycs
+# stay valid regardless of mtimes and are dpkg-tracked like everything else;
+# -s/-p record the install path, not the staging dir, in tracebacks.
+# Drop caches the build steps left behind (generate-prisma.sh and
+# install-ui.sh import from the venv): they record the build path.
+find "$ROOT/opt/litellm/venv" -type d -name __pycache__ -prune -exec rm -rf {} +
+"$ROOT/opt/litellm/venv/bin/python" -m compileall -q -f -j0 --invalidation-mode checked-hash \
+    -s "$ROOT" -p / "$ROOT/opt/litellm/venv/lib"
 
 # Normalize modes (the venv was built under an arbitrary umask) so the
 # package is identical regardless of the builder.

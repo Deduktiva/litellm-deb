@@ -23,6 +23,20 @@ Environment=PRISMA_OFFLINE_MODE=true
 # systemd's default PATH does not include the venv; the prisma Python wrapper
 # (fallback CLI) lives there.
 Environment=PATH=/opt/litellm/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# The venv under /opt is root-owned and read-only to the service. litellm
+# copies the packaged Admin UI (pre-restructured at build time, see
+# build/install-ui.sh) to LITELLM_UI_PATH on start and rewrites it there for
+# SERVER_ROOT_PATH; wipe it first so a package upgrade never serves a stale UI.
+StateDirectory=litellm
+StateDirectoryMode=0750
+Environment=LITELLM_UI_PATH=/var/lib/litellm/ui
+ExecStartPre=/bin/rm -rf /var/lib/litellm/ui
+# Baselining a pre-existing database writes migrations/0_init/migration.sql
+# into the migrations dir; litellm_proxy_extras defaults to its own package
+# dir, so point it at a persistent writable copy (it refreshes the packaged
+# migrations into it on each start). Kept across restarts: a baseline marked
+# applied in the DB must stay on disk.
+Environment=LITELLM_MIGRATION_DIR=/var/lib/litellm/migrations
 EnvironmentFile=-/etc/litellm/litellm.env
 ExecStart=/opt/litellm/venv/bin/litellm --config /etc/litellm/config.yaml --host 127.0.0.1 --port 4000
 Restart=on-failure

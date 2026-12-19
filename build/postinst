@@ -4,11 +4,24 @@ set -e
 [ "$1" = "configure" ] || exit 0
 
 if ! getent passwd litellm >/dev/null; then
-    useradd --system --no-create-home --home-dir /opt/litellm \
+    useradd --system --no-create-home --home-dir /var/lib/litellm \
         --shell /usr/sbin/nologin litellm
 fi
 
-chown -R litellm:litellm /opt/litellm
+# /opt/litellm is package content and stays root-owned; the service only
+# writes to its StateDirectory (/var/lib/litellm). Earlier builds of this package
+# chowned all of /opt/litellm to litellm and used it as the user's home, so
+# undo that on upgrade: dpkg resets ownership of the files it unpacks, but not
+# of files the service created there (__pycache__, restructured UI pages).
+if [ "$(getent passwd litellm | cut -d: -f6)" = /opt/litellm ]; then
+    if [ -d /run/systemd/system ]; then
+        deb-systemd-invoke stop litellm.service || true
+    fi
+    usermod --home /var/lib/litellm litellm
+fi
+if [ -d /opt/litellm ]; then
+    find /opt/litellm \( -user litellm -o -group litellm \) -exec chown -h root:root {} +
+fi
 
 # litellm (>= 1.112) refuses to start without a master key
 # (UnsafeMasterKeyError) and would crash-loop under Restart=on-failure. Enable

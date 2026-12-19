@@ -37,6 +37,30 @@ assert_no_restarts() {
     [ "$n" = 0 ] || { echo "litellm.service restarted $n times" >&2; return 1; }
 }
 
+# The Admin UI must be served from the deb (the PyPI wheels of >= 1.114 ship
+# none): the dashboard page, an extensionless route, and a JS asset it
+# references, all under the root path $1 ("" = /).
+check_ui() {
+    local prefix=$1 index asset
+    index=$(curl -fsS --max-time 30 "$URL$prefix/ui/") \
+        || { echo "$prefix/ui/ not served" >&2; return 1; }
+    grep -q '<title>LiteLLM Dashboard' <<< "$index" \
+        || { echo "$prefix/ui/ is not the dashboard: ${index:0:300}" >&2; return 1; }
+    curl -fsS --max-time 30 -o /dev/null "$URL$prefix/ui/login/" \
+        || { echo "$prefix/ui/login/ not served" >&2; return 1; }
+    asset=$(grep -oE 'src="[^"]*/_next/static/[^"]*\.js"' <<< "$index" | head -n 1 \
+        | sed -E 's/^src="//; s/"$//')
+    # with a root path, litellm must have rewritten the asset prefix in its
+    # writable copy (fails if the copy is read-only or missing)
+    case "$asset" in
+        "${prefix:-/litellm-asset-prefix}"/_next/*) ;;
+        *) echo "UI asset '$asset' not under ${prefix:-/litellm-asset-prefix}/_next" >&2; return 1 ;;
+    esac
+    curl -fsS --max-time 30 -o /dev/null "$URL$asset" \
+        || { echo "UI asset $asset not served" >&2; return 1; }
+    echo "UI ok at $prefix/ui/ ($asset)"
+}
+
 echo "== install via apt (resolves Depends from the archive)"
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$DEB"
@@ -58,6 +82,30 @@ wait_for /health/liveliness . 180
 wait_for /health/readiness '"db": ?"Not connected"' 60
 assert_no_restarts
 
+echo "== Admin UI"
+check_ui ""
+
+echo "== Admin UI behind SERVER_ROOT_PATH (rewritten copy in /var/lib/litellm)"
+mkdir -p /etc/systemd/system/litellm.service.d
+printf '[Service]\nEnvironment=SERVER_ROOT_PATH=/litellm\n' \
+    > /etc/systemd/system/litellm.service.d/root-path.conf
+systemctl daemon-reload
+systemctl restart litellm.service
+wait_for /litellm/health/liveliness . 180
+check_ui /litellm
+assert_no_restarts
+rm /etc/systemd/system/litellm.service.d/root-path.conf
+systemctl daemon-reload
+
+echo "== /opt/litellm is package content, the service writes only to /var/lib/litellm"
+bad=$(find /opt/litellm ! -user root -print -quit)
+[ -z "$bad" ] || { echo "not root-owned: $bad" >&2; exit 1; }
+untracked=$(comm -23 <(find /opt/litellm -type f | sort) <(dpkg -L litellm | sort))
+[ -z "$untracked" ] || { echo "files in /opt/litellm not shipped by the deb:" >&2; head -n 20 <<< "$untracked" >&2; exit 1; }
+dpkg -V litellm
+[ "$(getent passwd litellm | cut -d: -f6)" = /var/lib/litellm ]
+[ "$(stat -c %U /var/lib/litellm/ui)" = litellm ]
+
 echo "== PostgreSQL"
 for _ in $(seq 60); do pg_isready -q -h 127.0.0.1 && break; sleep 1; done
 pg_isready -h 127.0.0.1
@@ -69,6 +117,9 @@ systemctl restart litellm.service
 # startup runs the prisma migrations against the empty DB: give it time
 wait_for /health/readiness '"db": ?"connected"' 600
 assert_no_restarts
+
+# litellm_proxy_extras ran its migrations from the writable copy
+ls /var/lib/litellm/migrations/migrations/*/migration.sql >/dev/null
 
 echo "== DB write + read back through the proxy"
 resp=$(curl -fsS --max-time 60 "$URL/key/generate" \
@@ -86,20 +137,32 @@ n=$(su -s /bin/sh postgres -c \
 # the generated key authenticates against the DB-backed auth path
 curl -fsS --max-time 30 "$URL/v1/models" -H "Authorization: Bearer $key" >/dev/null
 
-echo "== import errors in the journal"
+echo "== import errors / UI problems in the journal"
 # (the prisma.builder breakage surfaced as a ModuleNotFoundError)
 if journalctl --no-pager -u litellm.service | grep -E 'ModuleNotFoundError|ImportError'; then
     echo "litellm logged an import error" >&2
     exit 1
 fi
+# "Packaged UI ... invalid or incomplete", "Cannot apply server_root_path
+# replacements ... not writable", "Cannot restructure UI", "Failed to populate UI"
+if journalctl --no-pager -u litellm.service \
+    | grep -E 'UI .*(invalid or incomplete|not writable)|Cannot (apply server_root_path|restructure UI)|Failed to populate UI'; then
+    echo "litellm logged an Admin UI problem" >&2
+    exit 1
+fi
 assert_no_restarts
+
+echo "== still nothing written to /opt/litellm after migrations + DB traffic"
+untracked=$(comm -23 <(find /opt/litellm -type f | sort) <(dpkg -L litellm | sort))
+[ -z "$untracked" ] || { echo "files in /opt/litellm not shipped by the deb:" >&2; head -n 20 <<< "$untracked" >&2; exit 1; }
+dpkg -V litellm
 
 echo "== purge"
 DEBIAN_FRONTEND=noninteractive apt-get purge -y litellm
 if systemctl is-active --quiet litellm.service; then
     echo "litellm.service still active after purge" >&2; exit 1
 fi
-for d in /opt/litellm /etc/litellm; do
+for d in /opt/litellm /etc/litellm /var/lib/litellm; do
     [ ! -e "$d" ] || { echo "$d left behind after purge" >&2; ls -la "$d"; exit 1; }
 done
 
