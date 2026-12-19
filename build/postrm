@@ -6,11 +6,30 @@ set -e
 # the venv, is dpkg-tracked and removed by the package itself.
 if [ "$1" = "remove" ]; then
     rm -rf /opt/litellm
-    userdel litellm || true
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+    fi
+    # Keeps the unit from being started while only the conffiles remain;
+    # the enable state is remembered for a reinstall (postinst unmasks).
+    deb-systemd-helper mask litellm.service >/dev/null || true
 fi
-# Runtime state (the writable UI copy) belongs to the service, not dpkg.
+
 if [ "$1" = "purge" ]; then
+    # Runtime state belongs to the service, not dpkg.
     rm -rf /var/lib/litellm
+    deb-systemd-helper purge litellm.service >/dev/null || true
+    deb-systemd-helper unmask litellm.service >/dev/null || true
+    # Before userdel: dpkg refuses to run at all while a statoverride names
+    # a group that no longer exists.
+    for f in /etc/litellm/litellm.env /etc/litellm/config.yaml; do
+        if dpkg-statoverride --list "$f" >/dev/null 2>&1; then
+            dpkg-statoverride --remove "$f" || true
+        fi
+    done
+    # The user is kept on plain remove: /var/lib/litellm (kept until purge)
+    # is still owned by it, and a deleted uid could be reused by another
+    # system user.
+    userdel litellm >/dev/null 2>&1 || true
 fi
 
 exit 0

@@ -202,6 +202,7 @@ jobs:
           test "$(dpkg-deb -f "$deb" Architecture)" = "$ARCH"
           test "$(dpkg-deb -f "$deb" Version)" = "${VERSION}-1"
           test "$(dpkg-deb -f "$deb" Depends)" = "python3, python3.13, systemd, nodejs"
+          test "$(dpkg-deb -f "$deb" Installed-Size)" -gt 100000
           # The metadata files live in the control member, which
           # dpkg-deb --contents does not list, so check them via --info
           for f in control conffiles postinst prerm postrm; do

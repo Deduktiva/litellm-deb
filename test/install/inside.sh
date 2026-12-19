@@ -68,6 +68,12 @@ dpkg -V litellm
 litellm --version
 systemctl is-enabled litellm.service
 
+echo "== conffiles with secrets are not world-readable"
+[ "$(stat -c '%a %U %G' /etc/litellm/litellm.env)" = "600 root root" ]
+[ "$(stat -c '%a %U %G' /etc/litellm/config.yaml)" = "640 root litellm" ]
+# venv metadata points at the install location, not the build dir
+grep -q '^ *export VIRTUAL_ENV=/opt/litellm/venv$' /opt/litellm/venv/bin/activate
+
 echo "== fresh install, no master key: enabled but not started"
 if systemctl is-active --quiet litellm.service; then
     echo "postinst started litellm.service without a master key" >&2; exit 1
@@ -84,6 +90,16 @@ assert_no_restarts
 
 echo "== Admin UI"
 check_ui ""
+
+echo "== an admin's disable survives a package upgrade/reinstall"
+systemctl disable --now litellm.service
+DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall "$DEB"
+if systemctl is-enabled --quiet litellm.service || systemctl is-active --quiet litellm.service; then
+    echo "postinst re-enabled or restarted a disabled litellm.service" >&2; exit 1
+fi
+[ "$(stat -c '%a' /etc/litellm/litellm.env)" = 600 ]
+systemctl enable --now litellm.service
+wait_for /health/liveliness . 180
 
 echo "== Admin UI behind SERVER_ROOT_PATH (rewritten copy in /var/lib/litellm)"
 mkdir -p /etc/systemd/system/litellm.service.d
@@ -165,5 +181,11 @@ fi
 for d in /opt/litellm /etc/litellm /var/lib/litellm; do
     [ ! -e "$d" ] || { echo "$d left behind after purge" >&2; ls -la "$d"; exit 1; }
 done
+if dpkg-statoverride --list | grep litellm; then
+    echo "statoverrides left behind after purge" >&2; exit 1
+fi
+! getent passwd litellm >/dev/null || { echo "litellm user left behind after purge" >&2; exit 1; }
+[ ! -e /var/lib/systemd/deb-systemd-helper-enabled/litellm.service.dsh-also ] \
+    || { echo "deb-systemd-helper state left behind after purge" >&2; exit 1; }
 
 echo "install test ok ($(dpkg --print-architecture))"

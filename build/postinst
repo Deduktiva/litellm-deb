@@ -23,6 +23,18 @@ if [ -d /opt/litellm ]; then
     find /opt/litellm \( -user litellm -o -group litellm \) -exec chown -h root:root {} +
 fi
 
+# The conffiles hold secrets (master key, DATABASE_URL password, provider API
+# keys) and dpkg unpacks them 0644. systemd reads EnvironmentFile= as root, so
+# litellm.env is root-only; the service reads config.yaml itself, so that one
+# is group-readable by litellm. Registered as statoverrides (only if the admin
+# has none) so dpkg keeps the modes on every upgrade; removed on purge.
+add_statoverride() {
+    dpkg-statoverride --list "$4" >/dev/null 2>&1 \
+        || dpkg-statoverride --update --add "$1" "$2" "$3" "$4"
+}
+add_statoverride root root 0600 /etc/litellm/litellm.env
+add_statoverride root litellm 0640 /etc/litellm/config.yaml
+
 # litellm (>= 1.112) refuses to start without a master key
 # (UnsafeMasterKeyError) and would crash-loop under Restart=on-failure. Enable
 # the unit always, but only (re)start it once a key is configured: in
@@ -38,9 +50,20 @@ master_key_configured() {
     return 1
 }
 
+# Same logic as dh_installsystemd: enable on first install, but keep an
+# admin's "systemctl disable" across upgrades (was-enabled is true only when
+# the unit was never seen or was enabled). Works without a running systemd,
+# so installing into an image/chroot still enables the unit for first boot.
+deb-systemd-helper unmask litellm.service >/dev/null || true
+if deb-systemd-helper --quiet was-enabled litellm.service; then
+    deb-systemd-helper enable litellm.service >/dev/null || true
+else
+    deb-systemd-helper update-state litellm.service >/dev/null || true
+fi
+
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
-    deb-systemd-helper enable litellm.service
+    # deb-systemd-invoke does not start a disabled unit.
     if master_key_configured; then
         deb-systemd-invoke restart litellm.service
     else
