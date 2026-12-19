@@ -1,11 +1,12 @@
 #!/bin/sh
 set -e
 
+# Stop only; enable/disable state is kept until purge (see postrm), so a
+# remove + reinstall keeps the admin's choice, like dh_installsystemd.
 case "$1" in
     remove|deconfigure)
         if [ -d /run/systemd/system ]; then
             deb-systemd-invoke stop litellm.service || true
-            deb-systemd-helper disable litellm.service || true
         fi
         ;;
 esac

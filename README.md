@@ -48,19 +48,30 @@ so the package depends on `python3.13` (trixie's current Python). It is
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y curl gpg
-curl -fsSL https://deduktiva.github.io/litellm-deb/pubkey.gpg \
-  | sudo gpg --dearmor -o /etc/apt/keyrings/litellm-deb.gpg
-echo "deb [signed-by=/etc/apt/keyrings/litellm-deb.gpg] https://deduktiva.github.io/litellm-deb/ trixie main" \
+sudo apt-get install -y curl
+curl -fsSL https://deduktiva.github.io/litellm-deb/litellm-archive-keyring.gpg \
+  | sudo install -D -m 0644 /dev/stdin /etc/apt/keyrings/litellm-deb.gpg
+echo "deb [signed-by=/etc/apt/keyrings/litellm-deb.gpg] https://deduktiva.github.io/litellm-deb/ stable main" \
   | sudo tee /etc/apt/sources.list.d/litellm-deb.list
 sudo apt-get update
 sudo apt-get install -y litellm
 ```
 
-`Depends: python3, python3.13, systemd` resolve from the trixie main repository.
+`Depends: python3, python3.13, systemd, nodejs` resolve from the trixie main repository.
 
-The service starts immediately (port 4000). Point `api_base` at your vLLM
-in `/etc/litellm/config.yaml`, then `sudo systemctl restart litellm`.
+The service is enabled but **not started** until a master key is configured
+(litellm refuses to start without one):
+
+```sh
+echo "LITELLM_MASTER_KEY=sk-$(openssl rand -hex 32)" | sudo tee -a /etc/litellm/litellm.env
+sudo systemctl restart litellm
+```
+
+It then listens on `127.0.0.1:4000`. Point `api_base` at your vLLM in
+`/etc/litellm/config.yaml`, then `sudo systemctl restart litellm`.
+`/etc/litellm/litellm.env` is `0600 root:root` and `config.yaml` is
+`0640 root:litellm` (dpkg statoverrides, so upgrades keep them); change them
+with `dpkg-statoverride --update`, not `chmod`.
 
 ## Usage
 
@@ -100,7 +111,7 @@ GitHub Actions (weekly 18:42 Europe/Vienna + manual dispatch)
      pip download (--platform) by trixie's python3.13 in a debian:trixie
      container: pip evaluates dependency markers against the interpreter
      it runs on, so it must be the target's 3.13
-  4. in a debian:trixie container (arm64 under qemu):
+  4. in a debian:trixie container on a native runner of each arch:
      create the venv with python3.13, install the closure offline
      (--no-index --find-links), smoke-test the entry point, strip pip,
      bake the Prisma client in (`prisma generate`, the only other network
@@ -130,9 +141,8 @@ GitHub Actions (weekly 18:42 Europe/Vienna + manual dispatch)
 | `postinst` / `prerm` / `postrm` | user, service enable/start/stop, cleanup |
 | `litellm.service` | systemd unit |
 | `config.yaml`, `litellm.env` | default conffiles |
-| `signing.key` | GPG key **private part**, used to sign the apt repo |
-| `build-apt-repo.sh` | builds `dists/` + `pool/` from the release artifacts |
-| `expected-release-files.txt` | canonical file list for the repo |
+| `build-ui.sh` / `install-ui.sh` | build the Admin UI from the release's git tag (the PyPI wheels of >= 1.114 ship none) and put it, pre-restructured, into the venv |
+| `build-apt-repo.sh` | builds `dists/` + `pool/` from the release artifacts, signed with the `APT_GPG_PRIVATE_KEY` secret |
 
 The manylinux tag list in `download-wheels.sh` is deliberate: pip's
 `--platform` matches exact PEP 600 tags and does not expand downward, so the
@@ -149,13 +159,15 @@ quietly downloading an unusable wheel.
 build/download-wheels.sh 1.109.1 amd64 build/wheels-amd64
 build/make-venv.sh 1.109.1 build/wheels-amd64 build/venv-amd64
 build/generate-prisma.sh build/venv-amd64
+build/build-ui.sh 1.109.1 build/ui        # node >= 24; skip if the wheel ships the UI
+build/install-ui.sh 1.109.1 build/venv-amd64 build/ui
 build/build-deb.sh 1.109.1 amd64 build/venv-amd64 dist
 dpkg -i dist/litellm_1.109.1-1_amd64.deb && litellm --version && dpkg -V litellm
 # full install + service + PostgreSQL test (docker, same arch as the deb):
 test/install/run.sh dist/litellm_1.109.1-1_amd64.deb
 
 # build the apt repo from an existing release:
-build/build-apt-repo.sh 1.109.1 /path/to/release-assets
+APT_GPG_PRIVATE_KEY="$(cat key.asc)" build/build-apt-repo.sh site 1.109.1 /path/to/release-assets/*.deb
 cd site && python3 -m http.server 8000   # inspect
 ```
 
@@ -167,24 +179,22 @@ python3-venv + nodejs/npm) is defined in `Dockerfile.dev` /
 
 ```
 sources.list:
-deb [signed-by=/etc/apt/keyrings/litellm-deb.gpg] https://deduktiva.github.io/litellm-deb/ trixie main
+deb [signed-by=/etc/apt/keyrings/litellm-deb.gpg] https://deduktiva.github.io/litellm-deb/ stable main
 ```
 
-- amd64 + arm64, `Codename: trixie`
-- signed with `build/signing.key` (fingerprint in `pubkey.gpg`)
-- `Release`, `Release.gpg`, `InRelease`, per-package `.deb` + `.releases`
-  under `pool/main/l/`
-- `index.html` lists the current version, fingerprint and install steps
+- amd64 + arm64, `Suite`/`Codename: stable`
+- signed with the `APT_GPG_PRIVATE_KEY` secret; public key at
+  `litellm-archive-keyring.gpg` (binary) and `.asc` (armored)
+- `Release`, `Release.gpg`, `InRelease`; the debs under `pool/main/litellm/`
+- `index.html` lists the current version and install steps
 
 ## Security notes
 
-- `build/signing.key` **contains the private key**. It is committed to this
-  repository so the CI can sign. Anyone with write access to the repo can
-  therefore sign the apt repository. For a public distribution this should
-  move to a GitHub Actions secret (key in CI only) — accepted risk while
-  the repo is private/low-traffic.
+- The repo signing key lives only in the `APT_GPG_PRIVATE_KEY` Actions
+  secret (optional `APT_GPG_PASSPHRASE`); `build-apt-repo.sh` refuses to
+  build an unsigned repository.
 - The apt repo is served over HTTPS only (GitHub Pages); the GPG signature
-  is the trust anchor, `pubkey.gpg` the public trust.
+  is the trust anchor, `litellm-archive-keyring.gpg` the public key.
 
 ## Do not
 

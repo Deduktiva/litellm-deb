@@ -64,7 +64,8 @@ cp -a "$PRISMA_BINARY_CACHE_DIR" "$ROOT/opt/litellm/prisma/binaries"
 
 install -m 0644 "$HERE/litellm.service" "$ROOT/lib/systemd/system/litellm.service"
 install -m 0644 "$HERE/config.yaml" "$ROOT/etc/litellm/config.yaml"
-install -m 0644 "$HERE/litellm.env" "$ROOT/etc/litellm/litellm.env"
+# holds the master key; postinst also registers 0600 as a statoverride
+install -m 0600 "$HERE/litellm.env" "$ROOT/etc/litellm/litellm.env"
 
 # Ship bytecode: /opt is read-only to the service, so without it every start
 # recompiles litellm in memory (~10 s more on a 4-core box). checked-hash pycs
@@ -77,7 +78,7 @@ find "$ROOT/opt/litellm/venv" -type d -name __pycache__ -prune -exec rm -rf {} +
     -s "$ROOT" -p / "$ROOT/opt/litellm/venv/lib"
 
 # Normalize modes (the venv was built under an arbitrary umask) so the
-# package is identical regardless of the builder.
+# package is identical regardless of the builder; litellm.env stays 0600.
 chmod -R go-w "$ROOT"
 
 # Entry-point scripts (litellm, uvicorn, ...) carry the build venv path in
@@ -89,6 +90,25 @@ for s in "$ROOT"/opt/litellm/venv/bin/*; do
         sed -i "1s|^#!.*bin/python[0-9.]*|#!/opt/litellm/venv/bin/python3|" "$s"
     fi
 done
+
+# The venv's activate scripts and pyvenv.cfg record the build directory
+# (e.g. /tmp/litellm-venv); point them at the install location too.
+VENV_ABS=$(cd "$VENV" && pwd -P)
+venv_meta() {
+    grep -rlIF -- "$VENV_ABS" "$ROOT/opt/litellm/venv/bin" "$ROOT/opt/litellm/venv/pyvenv.cfg" || true
+}
+if [ "$VENV_ABS" != /opt/litellm/venv ]; then
+    venv_meta | while IFS= read -r f; do
+        [ -L "$f" ] || sed -i "s|${VENV_ABS}|/opt/litellm/venv|g" "$f"
+    done
+    left=$(venv_meta)
+    [ -z "$left" ] || { echo "build venv path $VENV_ABS still referenced in:" >&2; echo "$left" >&2; exit 1; }
+fi
+
+# Installed-Size (KiB): dpkg-deb does not compute it, and without it apt
+# cannot tell the admin that the package takes ~1 GB.
+size=$(du -sk --apparent-size --exclude=DEBIAN "$ROOT" | cut -f1)
+echo "Installed-Size: $size" >> "$ROOT/DEBIAN/control"
 
 # md5sums: lets dpkg -V litellm verify every installed file.
 (

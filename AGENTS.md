@@ -86,6 +86,18 @@ arm64, and publishes them weekly as GitHub Releases and a signed apt repository 
   `litellm.env`, `general_settings.master_key` in `config.yaml`, or a drop-in
   `Environment=`; otherwise it prints how to set one. No key is generated.
   Never edit `litellm.env` (a conffile) from maintainer scripts.
+- Unit enable state follows `dh_installsystemd`: postinst enables via
+  `deb-systemd-helper` only if `was-enabled` (first install or still enabled),
+  also without a running systemd (image builds); prerm only stops; postrm
+  masks on remove and `purge`s/unmasks on purge. Never call `enable`
+  unconditionally: it undoes an admin's `systemctl disable` on every upgrade.
+- Secret-bearing conffiles get modes via `dpkg-statoverride` in postinst
+  (only if none exists): `litellm.env` 0600 root:root (systemd reads it as
+  root), `config.yaml` 0640 root:litellm. postrm purge removes the overrides
+  **before** `userdel` (dpkg errors out on an override naming a missing
+  group); the user is deleted on purge only.
+- `build-deb.sh` writes `Installed-Size` (dpkg-deb does not) and rewrites the
+  build venv path in `bin/activate*` and `pyvenv.cfg`.
 - Install test: `test/install/run.sh <deb>` (CI runs it after the smoke
   test, both arches) boots a `debian:trixie` container with systemd as PID 1
   (`--privileged --cgroupns=private`), `apt-get install`s the deb, checks the
