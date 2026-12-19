@@ -9,3 +9,5 @@ site/
 *.whl
 *.log
 .venv
+build/ui/
+ui/

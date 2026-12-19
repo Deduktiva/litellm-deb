@@ -18,6 +18,8 @@ arm64, and publishes them weekly as GitHub Releases and a signed apt repository 
   3.13), then `build/generate-prisma.sh <venv-dir>` (needs `nodejs`+`npm` and
   network; bakes the generated Prisma client into the venv and the query
   engine binaries into `/opt/litellm/prisma/binaries`), then
+  `build/install-ui.sh <version> <venv-dir> <ui-dir>` (UI from
+  `build/build-ui.sh`, see below), then
   `build/build-deb.sh <version> <arch> <venv-dir> dist`.
 - Current build (2026-11-14): the deb ships a **complete venv** at
   `/opt/litellm/venv` (litellm[proxy,extra_proxy,saml,healthcheck] + all deps; pip removed again after the
@@ -54,6 +56,25 @@ arm64, and publishes them weekly as GitHub Releases and a signed apt repository 
   only prisma <= 0.12 generates. `generate-prisma.sh` resolves every `prisma`
   import in litellm's sources and fails the build on a mismatch; don't drop
   that check.
+- Admin UI: litellm's PyPI wheels stopped shipping the Next.js export
+  (`litellm/proxy/_experimental/out`) with 1.114.0 (BerriAI/litellm#59341).
+  The `ui` CI job runs `build/build-ui.sh <version> <out-dir>` in a
+  `node:24-trixie` container (Debian 13's nodejs is below the dashboard's
+  `engines`), building `litellm/ui/litellm-dashboard` from the `v<version>`
+  git tag; the output is arch-independent and shared by both build legs.
+  `build/install-ui.sh <version> <venv> [<ui-dir>]` (after
+  `generate-prisma.sh`) keeps the wheel's UI if it has one, else copies the
+  built one in, then pre-restructures it and writes `.litellm_ui_ready`.
+  `build-deb.sh` refuses a venv without that marker.
+- `/opt/litellm` is root-owned package content; the service writes only to
+  `StateDirectory=litellm` (`/var/lib/litellm`, also the user's home). The unit
+  sets `LITELLM_UI_PATH=/var/lib/litellm/ui` and wipes it in `ExecStartPre`, so
+  litellm copies the packaged UI there on each start and can apply
+  `SERVER_ROOT_PATH` rewrites. `build-deb.sh` ships checked-hash `.pyc` files
+  (the read-only venv otherwise costs ~10 s per start). postinst migrates old
+  installs (home `/opt/litellm`, everything chowned to litellm). The install
+  test checks `/ui`, `SERVER_ROOT_PATH`, and that nothing under `/opt/litellm`
+  is untracked or non-root after the service ran.
 - The manylinux tag list in `download-wheels.sh` is deliberate and capped at
   `manylinux_2_41` (trixie's glibc 2.41): pip's `--platform` does not expand
   tags downward, and a dep tagged above 2_41 must fail the build instead of

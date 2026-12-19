@@ -78,6 +78,40 @@ jobs:
           echo "built=${{ steps.skip.outputs.skip == 'false' }}" >> "$GITHUB_OUTPUT"
           echo "publish=${{ steps.skip.outputs.skip == 'false' && github.event_name != 'pull_request' }}" >> "$GITHUB_OUTPUT"
 
+  # The Admin UI (Next.js static export served at /ui). The PyPI wheels of
+  # litellm >= 1.114 no longer ship it, so it is built from the release's git
+  # tag like upstream's Docker image does. The export is
+  # architecture-independent: built once, installed into both debs.
+  # Debian 13's nodejs is too old for the dashboard (engines: node >= 24).
+  ui:
+    needs: check
+    if: needs.check.outputs.built == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build Admin UI in node:24 container
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$PWD/build:/w:ro" -v "$PWD:/out" \
+            -e VERSION="$VERSION" -e HOST_IDS="$(id -u):$(id -g)" \
+            node:24-trixie bash -c '
+              set -euo pipefail
+              /w/build-ui.sh "$VERSION" /out/ui
+              chown -R "$HOST_IDS" /out/ui
+            '
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: admin-ui
+          path: ui/
+          include-hidden-files: true # .litellm-deb-ui-version
+          if-no-files-found: error
+
   # One job per architecture, each on a native runner. The venv must be
   # built by the target architecture's python3, and an arm64 container
   # cannot exec on an amd64 runner: GitHub-hosted runners have no
@@ -86,7 +120,7 @@ jobs:
   # architecture-specific; it is downloaded by Debian 13's pip in a
   # debian:trixie container on the same native runner.
   build:
-    needs: check
+    needs: [check, ui]
     if: needs.check.outputs.built == 'true'
     strategy:
       fail-fast: false
@@ -107,6 +141,11 @@ jobs:
 
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y dpkg-dev
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: admin-ui
+          path: ui
 
       # Full dependency closure for this architecture. pip evaluates
       # environment markers against the interpreter it runs on, not
@@ -140,7 +179,7 @@ jobs:
           mkdir -p dist
           [ "$ARCH" = arm64 ] && platform=linux/arm64 || platform=linux/amd64
           docker run --rm --platform "$platform" \
-            -v "$PWD/build:/w:ro" -v "$PWD/dist:/out" \
+            -v "$PWD/build:/w:ro" -v "$PWD/ui:/ui:ro" -v "$PWD/dist:/out" \
             -e VERSION="$VERSION" -e ARCH="$ARCH" \
             debian:trixie bash -c '
               set -euo pipefail
@@ -150,6 +189,8 @@ jobs:
               apt-get install -y --no-install-recommends python3 python3-venv dpkg-dev nodejs npm
               /w/make-venv.sh "$VERSION" "/w/wheels-${ARCH}" "/tmp/litellm-venv"
               /w/generate-prisma.sh "/tmp/litellm-venv"
+              # keeps the wheel'"'"'s UI if it ships one, else the ui job'"'"'s build
+              /w/install-ui.sh "$VERSION" "/tmp/litellm-venv" /ui
               /w/build-deb.sh "$VERSION" "$ARCH" "/tmp/litellm-venv" /out
             '
           echo "$VERSION" > dist/version.txt
@@ -175,7 +216,10 @@ jobs:
                    ./opt/litellm/venv/lib/python3.13/site-packages/litellm/__init__.py \
                    ./opt/litellm/venv/lib/python3.13/site-packages/prisma/client.py \
                    ./opt/litellm/prisma/binaries/node_modules/.bin/prisma \
-                   ./opt/litellm/prisma/binaries/node_modules/prisma/build/index.js; do
+                   ./opt/litellm/prisma/binaries/node_modules/prisma/build/index.js \
+                   ./opt/litellm/venv/lib/python3.13/site-packages/litellm/proxy/_experimental/out/index.html \
+                   ./opt/litellm/venv/lib/python3.13/site-packages/litellm/proxy/_experimental/out/login/index.html \
+                   ./opt/litellm/venv/lib/python3.13/site-packages/litellm/proxy/_experimental/out/.litellm_ui_ready; do
             # herestring, not a pipe: with pipefail, grep -q closing the
             # pipe early SIGPIPEs the echo of the (large) listing.
             # The name is the last field for regular files, but for

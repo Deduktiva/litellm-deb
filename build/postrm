@@ -8,5 +8,9 @@ if [ "$1" = "remove" ]; then
     rm -rf /opt/litellm
     userdel litellm || true
 fi
+# Runtime state (the writable UI copy) belongs to the service, not dpkg.
+if [ "$1" = "purge" ]; then
+    rm -rf /var/lib/litellm
+fi
 
 exit 0
