@@ -31,6 +31,12 @@ StateDirectory=litellm
 StateDirectoryMode=0750
 Environment=LITELLM_UI_PATH=/var/lib/litellm/ui
 ExecStartPre=/bin/rm -rf /var/lib/litellm/ui
+# Baselining a pre-existing database writes migrations/0_init/migration.sql
+# into the migrations dir; litellm_proxy_extras defaults to its own package
+# dir, so point it at a persistent writable copy (it refreshes the packaged
+# migrations into it on each start). Kept across restarts: a baseline marked
+# applied in the DB must stay on disk.
+Environment=LITELLM_MIGRATION_DIR=/var/lib/litellm/migrations
 EnvironmentFile=-/etc/litellm/litellm.env
 ExecStart=/opt/litellm/venv/bin/litellm --config /etc/litellm/config.yaml --host 127.0.0.1 --port 4000
 Restart=on-failure

@@ -70,7 +70,8 @@ arm64, and publishes them weekly as GitHub Releases and a signed apt repository 
   `StateDirectory=litellm` (`/var/lib/litellm`, also the user's home). The unit
   sets `LITELLM_UI_PATH=/var/lib/litellm/ui` and wipes it in `ExecStartPre`, so
   litellm copies the packaged UI there on each start and can apply
-  `SERVER_ROOT_PATH` rewrites. `build-deb.sh` ships checked-hash `.pyc` files
+  `SERVER_ROOT_PATH` rewrites. `LITELLM_MIGRATION_DIR=/var/lib/litellm/migrations`
+  (persistent) keeps a DB baseline (`0_init`) out of `litellm_proxy_extras`. `build-deb.sh` ships checked-hash `.pyc` files
   (the read-only venv otherwise costs ~10 s per start). postinst migrates old
   installs (home `/opt/litellm`, everything chowned to litellm). The install
   test checks `/ui`, `SERVER_ROOT_PATH`, and that nothing under `/opt/litellm`

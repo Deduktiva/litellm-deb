@@ -118,6 +118,9 @@ systemctl restart litellm.service
 wait_for /health/readiness '"db": ?"connected"' 600
 assert_no_restarts
 
+# litellm_proxy_extras ran its migrations from the writable copy
+ls /var/lib/litellm/migrations/migrations/*/migration.sql >/dev/null
+
 echo "== DB write + read back through the proxy"
 resp=$(curl -fsS --max-time 60 "$URL/key/generate" \
     -H "Authorization: Bearer $MASTER_KEY" -H 'Content-Type: application/json' \
@@ -148,6 +151,11 @@ if journalctl --no-pager -u litellm.service \
     exit 1
 fi
 assert_no_restarts
+
+echo "== still nothing written to /opt/litellm after migrations + DB traffic"
+untracked=$(comm -23 <(find /opt/litellm -type f | sort) <(dpkg -L litellm | sort))
+[ -z "$untracked" ] || { echo "files in /opt/litellm not shipped by the deb:" >&2; head -n 20 <<< "$untracked" >&2; exit 1; }
+dpkg -V litellm
 
 echo "== purge"
 DEBIAN_FRONTEND=noninteractive apt-get purge -y litellm
